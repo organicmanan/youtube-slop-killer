@@ -1,82 +1,70 @@
-if (typeof SLOP_DEFAULTS === 'undefined') var SLOP_DEFAULTS = { enabled: true, mode: 'blur', aiFilter: true, likeRule: true, viewThreshold: 100000, likePercent: 10, commentRule: true, commentPercent: 0.1, farmRule: true, maxUploadsPerDay: 3, farmMaxSubs: 10000, farmMinVideos: 300, blockShorts: true, minViews: 1000, farmExemptSubs: 500000 };
+const { parseVideo, parseChannel, verdict, needsChannel } = SlopCore;
 let S = { ...SLOP_DEFAULTS };
 const store = (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) || null;
-// Title: phrases creators use to label their own AI content.
-const AI_TITLE = /(\bai[- ]generated\b|\bmade (?:entirely |fully )?(?:with|by|using) ai\b|\bai animation\b|\bai story\b|\bai music\b|\bai cover\b|\bai art\b|#ai\b|#aiart|#aivideo|#aigenerated)/i;
-// Description: only explicit self-labels and hashtags (descriptions often *discuss* AI).
-const AI_DESC = /(\bmade (?:entirely |fully )?(?:with|by|using) ai\b|\b(?:this|the) (?:video|animation|song|music|voice(?:over)?|story) (?:is|was) (?:fully |entirely )?(?:ai[- ]generated|generated (?:with|by) ai)\b|#aigenerated|#aiart|#aivideo|#aianimation|#sora\b|#veo3|#midjourney)/i;
+const local = (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) || null;
 const CARD_SEL = 'ytd-rich-item-renderer, ytd-video-renderer, ytd-compact-video-renderer, ytd-grid-video-renderer, ytd-reel-item-renderer, yt-lockup-view-model, ytm-shorts-lockup-view-model';
 
-const videoCache = new Map();   // id -> Promise<data>
-const channelCache = new Map(); // channelId -> Promise<data>
-let active = 0; const queue = [];
+// ---- Network: max 6 requests at once, pause on rate limiting ----------------
+let active = 0, pausedUntil = 0; const queue = [];
 function limited(fn) { return new Promise(res => { queue.push(() => fn().then(res, () => res(null))); pump(); }); }
-function pump() { while (active < 6 && queue.length) { active++; queue.shift()().finally(() => { active--; pump(); }); } }
-
-function num(s) {
-  if (s == null) return NaN;
-  const m = String(s).replace(/,/g, '').match(/([\d.]+)\s*(thousand|million|billion|[KMB])?/i);
-  if (!m) return NaN;
-  const unit = (m[2] || '').charAt(0).toUpperCase();
-  const mult = unit === 'T' ? 1e3 : ({ K: 1e3, M: 1e6, B: 1e9 }[unit] || 1);
-  return Math.round(parseFloat(m[1]) * mult);
+function pump() {
+  const wait = pausedUntil - Date.now();
+  if (wait > 0) { setTimeout(pump, wait); return; }
+  while (active < 6 && queue.length) { active++; queue.shift()().finally(() => { active--; pump(); }); }
 }
-const grab = (html, re) => (html.match(re) || [])[1];
-
-async function fetchVideo(id) {
-  const html = await (await fetch(`/watch?v=${id}`, { credentials: 'include' })).text();
-  const title = grab(html, /<title>([^<]*)<\/title>/) || '';
-  const desc = grab(html, /"shortDescription":"((?:[^"\\]|\\.)*)"/) || '';
-  return {
-    ai: /altered or synthetic content/i.test(html) || AI_TITLE.test(title) || AI_DESC.test(desc),
-    views: num(grab(html, /"viewCount":"(\d+)"/)),
-    likes: num(grab(html, /like this video along with ([\d,]+) other/) || grab(html, /"likeCount":"?(\d+)/) || grab(html, /"label":"([\d,]+) likes"/)),
-    comments: num(grab(html, /"commentCount":\{"simpleText":"([^"]+)"/) || grab(html, /"contextualInfo":\{"runs":\[\{"text":"([^"]+)"/) || grab(html, /"commentCount":"?(\d+)/)),
-    channelId: grab(html, /"channelId":"(UC[\w-]{22})"/),
-    subs: num(grab(html, /"subscriberCountText":\{"accessibility":\{"accessibilityData":\{"label":"([^"]+)"/) || grab(html, /"subscriberCountText":\{[^}]*"simpleText":"([^"]+)"/))
-  };
+async function getHtml(url) {
+  const res = await fetch(url, { credentials: 'include' });
+  if (res.status === 429) { pausedUntil = Date.now() + 30000; throw new Error('rate limited'); }
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.text();
 }
 
-async function fetchChannel(cid) {
-  const html = await (await fetch(`/channel/${cid}/videos`, { credentials: 'include' })).text();
-  const times = [...html.matchAll(/"(?:accessibilityLabel|simpleText)":"(\d+ (?:second|minute|hour|day|week|month|year)s? ago)"/g)].map(m => m[1]);
-  const recent = times.filter(t => /(second|minute|hour)s? ago/i.test(t)).length;
-  const videos = num(grab(html, /"([\d,.]+[KM]?) videos"/));
-  // Subscriber count from the channel header (video pages omit it on collab videos).
-  const subs = num(grab(html, /"([\d.,]+\s*(?:[KMB]|thousand|million|billion)?)\s*subscribers"/i));
-  return { recent, videos, subs };
+// ---- Cache: in memory per tab, plus chrome.storage.local across page loads ---
+// Watch pages are ~1.5 MB each, so never fetching the same video twice in a few
+// hours is the single biggest saving. Failures are never cached.
+const CACHE_V = 'sk4';                         // bump when parsed fields change
+const TTL = { v: 6 * 3600e3, c: 12 * 3600e3 }; // video 6h, channel 12h
+const mem = new Map();                         // key -> Promise<data|null>
+let pendingWrites = {}, writeT;
+function persist(key, d) {
+  if (!local) return;
+  pendingWrites[`${CACHE_V}:${key}`] = { t: Date.now(), d };
+  clearTimeout(writeT);
+  writeT = setTimeout(() => { const w = pendingWrites; pendingWrites = {}; local.set(w, () => void chrome.runtime.lastError); }, 1500); // ignore quota errors
 }
-
-// Video page only; channel data is fetched later, and only if needed.
-async function getData(id) { return fetchVideo(id); }
-
-function getChannel(cid) {
-  if (!channelCache.has(cid)) channelCache.set(cid, limited(() => fetchChannel(cid)));
-  return channelCache.get(cid);
+function fromDisk(key, kind) {
+  if (!local) return Promise.resolve(null);
+  const k = `${CACHE_V}:${key}`;
+  return new Promise(res => local.get(k, o => {
+    const e = o && o[k];
+    res(e && Date.now() - e.t < TTL[kind] ? e.d : null);
+  }));
 }
-
-// Returns a reason string if the video should be filtered, else null.
-function verdict(d) {
-  if (!d) return null;
-  if (S.aiFilter && d.ai) return 'AI-generated';
-  if (S.minViews > 0 && !isNaN(d.views) && d.views < S.minViews) return `Too few views (${d.views})`;
-  // Trusted = big established channels (e.g. MasterChef): they skip the
-  // like, comment and content-farm rules. AI and minimum views still apply.
-  const bigChannel = S.farmExemptSubs > 0 && !isNaN(d.subs) && d.subs >= S.farmExemptSubs;
-  const small = !bigChannel && !isNaN(d.views) && d.views < S.viewThreshold;
-  if (S.likeRule && small) {
-    if (isNaN(d.likes)) return 'Likes hidden';
-    if (d.likes < d.views * S.likePercent / 100) return `Low likes (${(d.likes / d.views * 100).toFixed(1)}%)`;
+function cached(kind, id, url, parse) {
+  const key = `${kind}:${id}`;
+  if (!mem.has(key)) {
+    const p = fromDisk(key, kind).then(hit => hit || limited(async () => {
+      const d = parse(await getHtml(url));
+      if (!d.ok) throw new Error('unrecognised page');
+      persist(key, d);
+      return d;
+    })).then(d => { if (!d) setTimeout(() => mem.delete(key), 60000); return d; }); // retry failures after 1 min
+    mem.set(key, p);
   }
-  if (S.commentRule && small && !isNaN(d.comments) && d.comments < d.views * S.commentPercent / 100)
-    return `Few comments (${d.comments})`;
-  // Content-farm rule only for small videos: 100K+ views are always shown unless AI.
-  if (S.farmRule && d.channel && small) {
-    if (d.channel.recent >= S.maxUploadsPerDay) return `Content farm (${d.channel.recent} uploads in 24h)`;
-    if (!isNaN(d.subs) && d.subs < S.farmMaxSubs && d.channel.videos > S.farmMinVideos)
-      return `Content farm (${d.channel.videos} videos, small channel)`;
-  }
-  return null;
+  return mem.get(key);
+}
+const getVideo = id => cached('v', id, `/watch?v=${id}`, parseVideo).then(d => d && { ...d });
+const getChannel = cid => cached('c', cid, `/channel/${cid}/videos`, parseChannel);
+
+// Drop expired cache entries, at most once a day.
+function pruneCache() {
+  if (!local) return;
+  local.get(null, all => {
+    if (Date.now() - (all.skPruned || 0) < 86400e3) return;
+    const dead = Object.keys(all).filter(k => k.startsWith('sk') && k !== 'skPruned' &&
+      (!k.startsWith(CACHE_V + ':') || Date.now() - all[k].t > TTL[k.split(':')[1]]));
+    local.remove(dead, () => local.set({ skPruned: Date.now() }));
+  });
 }
 
 const style = document.createElement('style');
@@ -109,10 +97,16 @@ function clearCard(card) {
 }
 
 // Small status badge so it's obvious the filter is running.
-const SLOP_VERSION = '3.4';
+const SLOP_VERSION = (typeof chrome !== 'undefined' && chrome.runtime?.getManifest?.().version) || '';
 const checked = new Set(), filtered = new Set();
-let badge;
+let badge, badgeQueued = false;
+// Batched: many cards resolve at once, the badge redraws once per frame.
 function updateBadge() {
+  if (badgeQueued) return;
+  badgeQueued = true;
+  requestAnimationFrame(() => { badgeQueued = false; drawBadge(); });
+}
+function drawBadge() {
   if (!badge) {
     badge = document.createElement('div');
     badge.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:99999;background:rgba(0,0,0,.8);color:#fff;font:600 12px Roboto,Arial,sans-serif;padding:6px 10px;border-radius:8px;pointer-events:auto;display:flex;align-items:center';
@@ -208,39 +202,46 @@ function idFrom(card) {
 }
 
 function evaluate(card, id) {
-  if (!videoCache.has(id)) videoCache.set(id, limited(() => getData(id)));
-  videoCache.get(id).then(d => {
+  card.dataset.slopEval = id;
+  getVideo(id).then(d => {
     if (card.dataset.slopId !== id) return;
-    const reason = verdict(d);
+    if (!d) { delete card.dataset.slopEval; return; } // fetch failed: retried on a later scan
+    const reason = verdict(d, S);
     apply(card, reason);
-    if (!d || !d.channelId || d.channel) return;
-    const big = S.farmExemptSubs > 0 && !isNaN(d.subs) && d.subs >= S.farmExemptSubs;
-    const small = !big && !isNaN(d.views) && d.views < S.viewThreshold;
-    // Fetch the channel page (slow) only when it can change the result:
-    //  - the video passed so far but could still be a content farm, or
-    //  - it was caught but the video page had no subscriber count (collab videos),
-    //    so it might actually be a trusted channel.
-    const needFarmCheck = !reason && S.farmRule && small;
-    const needSubs = reason && reason !== 'AI-generated' && isNaN(d.subs) && S.farmExemptSubs > 0;
-    if (needFarmCheck || needSubs) {
-      getChannel(d.channelId).then(ch => {
-        d.channel = ch;
-        if (ch && isNaN(d.subs)) d.subs = ch.subs;
-        if (card.dataset.slopId === id) apply(card, verdict(d));
-      });
-    }
+    // The channel page is another ~1.4 MB: fetch it only when it can change the result.
+    if (!needsChannel(d, reason, S)) return;
+    getChannel(d.channelId).then(ch => {
+      d.channel = ch;
+      if (ch && isNaN(d.subs)) d.subs = ch.subs;
+      if (card.dataset.slopId === id) apply(card, verdict(d, S));
+    });
   });
 }
+
+// Lazy: only fetch cards within ~2 screens of the viewport. YouTube pre-renders
+// far more cards than you ever scroll to, and each one costs a 1.5 MB page.
+const nearView = new IntersectionObserver(entries => entries.forEach(e => {
+  if (!e.isIntersecting) return;
+  const card = e.target, id = card.dataset.slopId;
+  nearView.unobserve(card);
+  if (id && card.dataset.slopEval !== id) evaluate(card, id);
+}), { rootMargin: '1500px 0px' });
 
 function scan(force) {
   document.querySelectorAll(CARD_SEL).forEach(card => {
     if (card.parentElement?.closest(CARD_SEL)) return; // only outermost card
     const id = idFrom(card);
     if (!id) return;
-    if (!force && card.dataset.slopId === id) return;
-    if (card.dataset.slopId !== id) { delete card.dataset.slopShown; delete card.dataset.slopReplaced; card.style.display = ''; }
-    card.dataset.slopId = id;
-    evaluate(card, id);
+    if (card.dataset.slopId !== id) {
+      // YouTube recycles card elements: wipe the previous video's verdict.
+      delete card.dataset.slopShown; delete card.dataset.slopReplaced; delete card.dataset.slopEval; delete card.dataset.slopOk;
+      clearCard(card);
+      card.dataset.slopId = id;
+    } else if (card.dataset.slopEval === id) {
+      if (force) evaluate(card, id); // settings changed: re-judge from cache
+      return;
+    }
+    nearView.observe(card);
   });
 }
 
@@ -255,7 +256,16 @@ function applyShorts() {
   const m = location.pathname.match(/^\/shorts\/([\w-]{11})/);
   if (S.enabled && S.blockShorts && m) location.replace(`/watch?v=${m[1]}`);
 }
-window.addEventListener('yt-navigate-finish', applyShorts);
+// Open Shorts links as normal videos before the Shorts player ever loads.
+document.addEventListener('click', e => {
+  if (!(S.enabled && S.blockShorts) || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest?.('a[href*="/shorts/"]');
+  const m = a && a.getAttribute('href').match(/\/shorts\/([\w-]{11})/);
+  if (!m) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  location.assign(`/watch?v=${m[1]}`);
+}, true);
+window.addEventListener('yt-navigate-finish', () => { checked.clear(); filtered.clear(); applyShorts(); updateBadge(); });
 window.addEventListener('popstate', applyShorts);
 
 applyShorts();
@@ -263,7 +273,14 @@ updateBadge();
 scan(true); // start immediately with defaults
 if (store) {
   store.get(SLOP_DEFAULTS, s => { S = s; applyShorts(); scan(true); });
-  chrome.storage.onChanged.addListener(() => store.get(SLOP_DEFAULTS, s => { S = s; applyShorts(); scan(true); }));
+  // Only settings changes (sync), not our own cache writes (local).
+  chrome.storage.onChanged.addListener((_, area) => { if (area === 'sync') store.get(SLOP_DEFAULTS, s => { S = s; applyShorts(); scan(true); }); });
 }
-new MutationObserver(() => { clearTimeout(window.__slopT); window.__slopT = setTimeout(() => { scan(false); applyShorts(); }, 300); })
-  .observe(document.documentElement, { childList: true, subtree: true });
+setTimeout(pruneCache, 10000);
+// Throttled, not debounced: YouTube mutates the DOM constantly (comments, live
+// chat), and a pure debounce could postpone scanning indefinitely.
+let scanT = null;
+new MutationObserver(() => {
+  if (scanT) return;
+  scanT = setTimeout(() => { scanT = null; scan(false); applyShorts(); }, 250);
+}).observe(document.documentElement, { childList: true, subtree: true });

@@ -13,6 +13,7 @@
   <img alt="Manifest V3" src="https://img.shields.io/badge/manifest-v3-blue">
   <img alt="No tracking" src="https://img.shields.io/badge/tracking-none-brightgreen">
   <img alt="No build step" src="https://img.shields.io/badge/build-none-lightgrey">
+  <a href="https://github.com/organicmanan/youtube-slop-killer/actions/workflows/test.yml"><img alt="Tests" src="https://github.com/organicmanan/youtube-slop-killer/actions/workflows/test.yml/badge.svg"></a>
   <img alt="Works on" src="https://img.shields.io/badge/works%20on-Chrome%20·%20Dia%20·%20Brave%20·%20Edge%20·%20Arc-red">
 </p>
 
@@ -43,6 +44,10 @@ YouTube won't give you a filter for any of this. So this extension does it.
 
 Videos with **100K+ views** are always shown (unless they're AI). Popular is popular.
 
+**Channels you subscribe to** are never filtered unless they're AI. A fresh upload from a creator you follow won't get blurred for having 40 views yet. (Toggle in the popup.)
+
+**Live streams and premieres** aren't judged on views or likes, since those numbers mean nothing until the video has aired. Only the AI rule applies to them.
+
 **Trusted channels:** channels with **500K+ subscribers** (big shows like MasterChef) skip the like, comment and content-farm rules. They're only filtered if they're AI. You can change the threshold in the popup.
 
 ## How it looks
@@ -67,7 +72,7 @@ Prefer not to see slop at all? Set the mode to **Replace automatically** in the 
 A small badge in the bottom-left corner shows it's working:
 
 ```
-Slop Killer 3.4: 34 checked · 27 filtered   [ Replace all (27) ]
+Slop Killer 4.0: 34 checked · 27 filtered   [ Replace all (27) ]
 ```
 
 ## Install (2 minutes)
@@ -96,39 +101,58 @@ Click the extension icon to change anything. Changes apply instantly, with no re
 - Turn the whole thing on or off
 - Blur with Show/Replace buttons, **or** replace automatically
 - Turn each rule on or off and change every number (minimum views, like %, comment %, content-farm limits)
+- Trust channels you subscribe to on or off
 - Block Shorts on or off
 
 ## How it works
 
-For each video card on the page, the extension:
+For each video card **near your screen** (within about two screens of scrolling), the extension:
 
-1. Reads the video's own watch page (views, likes, comments, AI label, channel).
+1. Reads the video's own watch page (views, likes, comments, AI label, channel, whether you're subscribed).
 2. Runs your rules. If the video fails one, it's blurred or replaced straight away.
-3. Only if it passed everything else, checks the channel's uploads page for content-farm behaviour. This is slower, so it runs last.
+3. Fetches the channel's uploads page only if that could change the result, for example to check whether a video that passed is from a content farm. That page is slow to load, so this step runs last.
 
-Results are cached per page, and at most 6 requests run at once. No API key, no server, no build step: just two JavaScript files.
+**Built to be light on the network.** Each watch page is about 1.5 MB, so:
+
+- **Lazy checking:** YouTube renders many cards you never scroll to. Those are never fetched.
+- **Cache across page loads:** results are kept in local extension storage (6 h for videos, 12 h for channels). Refreshing, going back, or seeing the same recommendation again costs no requests. Expired entries are pruned daily.
+- **Polite:** at most 6 requests at once. If YouTube answers *429 Too Many Requests*, the extension pauses for 30 s. Failed fetches are retried later and never cached as "clean".
+
+No API key, no server, no build step.
 
 ```
 youtube-slop-killer/
 ├── manifest.json   # extension manifest (MV3)
 ├── defaults.js     # default settings
-├── content.js      # the slop killer: rules, blur, replace, Shorts blocking
+├── core.js         # pure logic: page parsing + rules (unit-tested, no DOM)
+├── content.js      # runs on YouTube: fetching, caching, blur, replace, Shorts blocking
 ├── popup.html      # settings UI
 ├── popup.js        # saves settings to browser storage
+├── test/           # node --test suite for core.js
 └── icons/          # logo (16, 32, 48, 128 px + 512 px for store listings)
 ```
+
+## Development
+
+The rules and parsers live in `core.js`, which has no DOM or browser dependencies, so they're covered by plain Node tests (Node 18+, nothing to install):
+
+```bash
+node --test
+```
+
+CI runs the same suite on every push. When YouTube changes its page format, add the new snippet to `test/core.test.js` first, then fix the regex in `core.js`.
 
 ## Privacy
 
 - **Nothing leaves your browser.** The only requests go to `youtube.com`, the same pages you'd load by clicking.
 - No analytics, no tracking, no accounts.
-- Settings are stored in your browser's own extension storage.
+- Settings and the result cache are stored in your browser's own extension storage.
 
 ## Known limits
 
 - **Unlabelled AI slips through.** If a creator doesn't label their AI video and YouTube doesn't either, there's nothing reliable to detect. Videos *about* AI are deliberately not flagged.
 - **Ratios are noisy on small videos.** That's why the minimum-views rule exists.
-- **YouTube changes its page format** every few months. If the extension suddenly stops catching anything, the patterns in `content.js` probably need updating.
+- **YouTube changes its page format** every few months. If the extension suddenly stops catching anything, the patterns in `core.js` probably need updating. Run `node --test` after fixing them.
 - **Replace needs a good video further down the page.** On a feed that's almost all slop it falls back to removing the card. Scrolling down loads more good videos to swap in.
 
 ## Troubleshooting
@@ -139,6 +163,7 @@ youtube-slop-killer/
 | Badge shows an old version number | Same: the browser is still on old code. Reload, then open a new tab. |
 | A good video got blurred | Click **Show**, then loosen that rule in the popup. The label tells you which rule caught it. |
 | Too much still gets through | Raise **Minimum views** or the like %. |
+| Changed a setting but a video's verdict looks stale | Verdicts re-run instantly from cache. Counts refresh after 6 h, or reload the extension to clear the cache. |
 
 ## License
 
