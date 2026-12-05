@@ -19,6 +19,7 @@
       <select id="mode"><option value="blur">Blur, with Show / Replace buttons</option><option value="hide">Replace automatically</option></select></label>
     <label>Filter AI-generated videos <input type="checkbox" id="aiFilter"></label>
     <label>Minimum views (0 = off) <input type="number" id="minViews" min="0" step="100"></label>
+    <label>Trusted channels: subs ≥ (0 = off) <input type="number" id="farmExemptSubs" min="0" step="50000"></label>
     <label>Block YouTube Shorts <input type="checkbox" id="blockShorts"></label>
   </fieldset>
   <fieldset><legend><input type="checkbox" id="likeRule"> Like ratio</legend>
@@ -32,7 +33,6 @@
     <label>Max uploads in 24h <input type="number" id="maxUploadsPerDay" min="1" step="1"></label>
     <label>Small channel: under (subs) <input type="number" id="farmMaxSubs" min="0" step="1000"></label>
     <label>…with more than (videos) <input type="number" id="farmMinVideos" min="0" step="10"></label>
-    <label>Never flag channels with (subs) ≥ <input type="number" id="farmExemptSubs" min="0" step="50000"></label>
   </fieldset>
   <div style="display:flex;justify-content:space-between;align-items:center">
     <span id="saved"></span><button id="reset">Reset to defaults</button>

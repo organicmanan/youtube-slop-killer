@@ -8,6 +8,6 @@ var SLOP_DEFAULTS = {
   commentRule: true, commentPercent: 0.1,   // under viewThreshold, comments must be >= this % of views
   farmRule: true,
   maxUploadsPerDay: 3,                       // channel uploaded this many+ videos in last 24h => farm
-  farmExemptSubs: 500000,   // channels with this many subscribers or more are never treated as farms (0 = off)
+  farmExemptSubs: 500000,   // trusted channels: this many subs or more skip like/comment/farm rules (0 = off)
   farmMaxSubs: 10000, farmMinVideos: 300     // under this many subs AND over this many videos => farm
 };

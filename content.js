@@ -58,15 +58,16 @@ function verdict(d) {
   if (!d) return null;
   if (S.aiFilter && d.ai) return 'AI-generated';
   if (S.minViews > 0 && !isNaN(d.views) && d.views < S.minViews) return `Too few views (${d.views})`;
-  const small = !isNaN(d.views) && d.views < S.viewThreshold;
+  // Trusted = big established channels (e.g. MasterChef): they skip the
+  // like, comment and content-farm rules. AI and minimum views still apply.
+  const bigChannel = S.farmExemptSubs > 0 && !isNaN(d.subs) && d.subs >= S.farmExemptSubs;
+  const small = !bigChannel && !isNaN(d.views) && d.views < S.viewThreshold;
   if (S.likeRule && small) {
     if (isNaN(d.likes)) return 'Likes hidden';
     if (d.likes < d.views * S.likePercent / 100) return `Low likes (${(d.likes / d.views * 100).toFixed(1)}%)`;
   }
   if (S.commentRule && small && !isNaN(d.comments) && d.comments < d.views * S.commentPercent / 100)
     return `Few comments (${d.comments})`;
-  // Big established channels (e.g. MasterChef) upload a lot but aren't farms.
-  const bigChannel = S.farmExemptSubs > 0 && !isNaN(d.subs) && d.subs >= S.farmExemptSubs;
   if (S.farmRule && d.channel && !bigChannel) {
     if (d.channel.recent >= S.maxUploadsPerDay) return `Content farm (${d.channel.recent} uploads in 24h)`;
     if (!isNaN(d.subs) && d.subs < S.farmMaxSubs && d.channel.videos > S.farmMinVideos)
@@ -105,7 +106,7 @@ function clearCard(card) {
 }
 
 // Small status badge so it's obvious the filter is running.
-const SLOP_VERSION = '3.2';
+const SLOP_VERSION = '3.3';
 const checked = new Set(), filtered = new Set();
 let badge;
 function updateBadge() {

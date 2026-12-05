@@ -38,10 +38,12 @@ YouTube won't give you a filter for any of this. So this extension does it.
 | **Low likes** | Videos under 100K views where likes are less than **10%** of views (a 40K-view video needs 4K likes) | On |
 | **Likes hidden** | Small videos that hide their like count | On |
 | **Few comments** | Small videos where comments are under 0.1% of views | On |
-| **Content farms** | Channels that uploaded 3+ videos in the last 24 hours, or that have under 10K subscribers but 300+ videos. Channels with **500K+ subscribers** are never flagged (big shows like MasterChef upload a lot). | On |
+| **Content farms** | Channels that uploaded 3+ videos in the last 24 hours, or that have under 10K subscribers but 300+ videos. | On |
 | **Shorts** | Shorts shelves, Shorts in feeds and search, the sidebar entry, the channel tab, the filter chip. Any Shorts link opens as a normal video. | On |
 
 Videos with **100K+ views** are always shown (unless they're AI). Popular is popular.
+
+**Trusted channels:** channels with **500K+ subscribers** (big shows like MasterChef) skip the like, comment and content-farm rules. They're only filtered if they're AI. You can change the threshold in the popup.
 
 ## How it looks
 
@@ -65,7 +67,7 @@ Prefer not to see slop at all? Set the mode to **Replace automatically** in the 
 A small badge in the bottom-left corner shows it's working:
 
 ```
-Slop Killer 3.2: 34 checked · 27 filtered   [ Replace all (27) ]
+Slop Killer 3.3: 34 checked · 27 filtered   [ Replace all (27) ]
 ```
 
 ## Install (2 minutes)
