@@ -1,4 +1,4 @@
-if (typeof SLOP_DEFAULTS === 'undefined') var SLOP_DEFAULTS = { enabled: true, mode: 'blur', aiFilter: true, likeRule: true, viewThreshold: 100000, likePercent: 10, commentRule: true, commentPercent: 0.1, farmRule: true, maxUploadsPerDay: 3, farmMaxSubs: 10000, farmMinVideos: 300, blockShorts: true, minViews: 1000 };
+if (typeof SLOP_DEFAULTS === 'undefined') var SLOP_DEFAULTS = { enabled: true, mode: 'blur', aiFilter: true, likeRule: true, viewThreshold: 100000, likePercent: 10, commentRule: true, commentPercent: 0.1, farmRule: true, maxUploadsPerDay: 3, farmMaxSubs: 10000, farmMinVideos: 300, blockShorts: true, minViews: 1000, farmExemptSubs: 500000 };
 let S = { ...SLOP_DEFAULTS };
 const store = (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) || null;
 // Title: phrases creators use to label their own AI content.
@@ -65,7 +65,9 @@ function verdict(d) {
   }
   if (S.commentRule && small && !isNaN(d.comments) && d.comments < d.views * S.commentPercent / 100)
     return `Few comments (${d.comments})`;
-  if (S.farmRule && d.channel) {
+  // Big established channels (e.g. MasterChef) upload a lot but aren't farms.
+  const bigChannel = S.farmExemptSubs > 0 && !isNaN(d.subs) && d.subs >= S.farmExemptSubs;
+  if (S.farmRule && d.channel && !bigChannel) {
     if (d.channel.recent >= S.maxUploadsPerDay) return `Content farm (${d.channel.recent} uploads in 24h)`;
     if (!isNaN(d.subs) && d.subs < S.farmMaxSubs && d.channel.videos > S.farmMinVideos)
       return `Content farm (${d.channel.videos} videos, small channel)`;
@@ -103,7 +105,7 @@ function clearCard(card) {
 }
 
 // Small status badge so it's obvious the filter is running.
-const SLOP_VERSION = '3.1';
+const SLOP_VERSION = '3.2';
 const checked = new Set(), filtered = new Set();
 let badge;
 function updateBadge() {
@@ -208,7 +210,8 @@ function evaluate(card, id) {
     const reason = verdict(d);
     apply(card, reason);
     // Only check the channel (slow) if the video passed everything else.
-    if (!reason && d && d.channelId && S.farmRule && !d.channel) {
+    const big = S.farmExemptSubs > 0 && !isNaN(d?.subs) && d.subs >= S.farmExemptSubs;
+    if (!reason && d && d.channelId && S.farmRule && !d.channel && !big) {
       getChannel(d.channelId).then(ch => {
         d.channel = ch;
         if (card.dataset.slopId === id) apply(card, verdict(d));
