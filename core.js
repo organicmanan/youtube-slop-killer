@@ -45,7 +45,9 @@
       ai: /altered or synthetic content/i.test(html) || AI_TITLE.test(title) || AI_DESC.test(desc),
       live: /"isUpcoming":true|"isLive":true/.test(details) || /"liveBroadcastDetails":\{"isLiveNow":true/.test(html),
       views: num(viewsRaw),
-      likes: num(grab(html, /like this video along with ([\d,]+) other/) || grab(html, /"likeCount":"?(\d+)/) || grab(html, /"likeCountIfIndifferentNumber":"(\d+)"/) || grab(html, /"label":"([\d,]+) likes"/)),
+      likes: num(grab(html, /like this video along with ([\d,]+) other/) || grab(html, /"likeCountIfIndifferentNumber":"(\d+)"/) || grab(html, /"label":"([\d,]+) likes"/) ||
+        // microformat.likeCount is "0" when likes are hidden: treat 0 as unknown.
+        grab(html, /"likeCount":"?([1-9]\d*)/)),
       comments: num(grab(html, /"commentCount":\{"simpleText":"([^"]+)"/) || grab(html, /"contextualInfo":\{"runs":\[\{"text":"([^"]+)"/) || grab(html, /"commentCount":"?(\d+)/)),
       channelId,
       subscribed: subscribedTo(html, channelId),
@@ -64,9 +66,11 @@
   }
 
   // Returns a reason string if the video should be filtered, else null.
-  function verdict(d, S) {
+  // ctx.channelPage: you're browsing a channel's own pages, which you opened yourself.
+  function verdict(d, S, ctx = {}) {
     if (!d) return null;
     if (S.aiFilter && d.ai) return 'AI-generated';
+    if (ctx.channelPage) return null;
     // Live and upcoming videos have meaningless counts; only the AI rule applies.
     if (d.live) return null;
     // Channels you subscribe to are yours: only the AI rule applies.
@@ -92,8 +96,8 @@
   }
 
   // Whether fetching the channel page could still change the verdict.
-  function needsChannel(d, reason, S) {
-    if (!d || !d.channelId || d.channel || d.live || (S.trustSubscribed && d.subscribed)) return false;
+  function needsChannel(d, reason, S, ctx = {}) {
+    if (!d || !d.channelId || d.channel || d.live || (S.trustSubscribed && d.subscribed) || ctx.channelPage) return false;
     const big = S.farmExemptSubs > 0 && known(d.subs) && d.subs >= S.farmExemptSubs;
     const small = !big && known(d.views) && d.views > 0 && d.views < S.viewThreshold;
     //  - passed so far but could still be a content farm, or

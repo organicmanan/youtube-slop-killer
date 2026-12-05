@@ -22,7 +22,7 @@ async function getHtml(url) {
 // ---- Cache: in memory per tab, plus chrome.storage.local across page loads ---
 // Watch pages are ~1.5 MB each, so never fetching the same video twice in a few
 // hours is the single biggest saving. Failures are never cached.
-const CACHE_V = 'sk4';                         // bump when parsed fields change
+const CACHE_V = 'sk5';                         // bump when parsed fields change
 const TTL = { v: 6 * 3600e3, c: 12 * 3600e3 }; // video 6h, channel 12h
 const mem = new Map();                         // key -> Promise<data|null>
 const fails = new Map();                       // key -> failed attempts this tab
@@ -206,19 +206,25 @@ function idFrom(card) {
   return (h.match(/[?&]v=([\w-]{11})/) || h.match(/\/shorts\/([\w-]{11})/) || [])[1] || null;
 }
 
+// On a channel's own pages (/@name, /channel/UC…, /c/…, /user/…) you chose to be
+// there: only the AI rule applies. (The canonical URL can't identify the channel
+// after in-app navigation, so this goes by path.)
+const pageCtx = () => ({ channelPage: /^\/(@|channel\/|c\/|user\/)/.test(location.pathname) });
+
 function evaluate(card, id) {
   card.dataset.slopEval = id;
   getVideo(id).then(d => {
     if (card.dataset.slopId !== id) return;
     if (!d) { setTimeout(() => { if (card.dataset.slopEval === id) delete card.dataset.slopEval; }, 61000); return; } // failed: re-observed after the retry delay
-    const reason = verdict(d, S);
+    const ctx = pageCtx();
+    const reason = verdict(d, S, ctx);
     apply(card, reason);
     // The channel page is another ~1.4 MB: fetch it only when it can change the result.
-    if (!needsChannel(d, reason, S)) return;
+    if (!needsChannel(d, reason, S, ctx)) return;
     getChannel(d.channelId).then(ch => {
       d.channel = ch;
       if (ch && !known(d.subs)) d.subs = ch.subs;
-      if (card.dataset.slopId === id) apply(card, verdict(d, S));
+      if (card.dataset.slopId === id) apply(card, verdict(d, S, pageCtx()));
     });
   });
 }
@@ -270,7 +276,8 @@ document.addEventListener('click', e => {
   e.preventDefault(); e.stopImmediatePropagation();
   location.assign(`/watch?v=${m[1]}`);
 }, true);
-window.addEventListener('yt-navigate-finish', () => { checked.clear(); filtered.clear(); applyShorts(); updateBadge(); });
+// New page: reset counters and re-judge every card (the page context may differ).
+window.addEventListener('yt-navigate-finish', () => { checked.clear(); filtered.clear(); applyShorts(); scan(true); updateBadge(); });
 window.addEventListener('popstate', applyShorts);
 
 applyShorts();

@@ -16,6 +16,8 @@
 - Live streams and upcoming premieres (0 views) were flagged as "Too few views". Now only the AI rule applies to them.
 - YouTube reuses card elements: a card now drops the previous video's blur and label when it shows a new video.
 - Clicking a Shorts link now opens the normal player directly, instead of loading the Shorts player first and then redirecting.
+- Videos that hide their likes were labelled "Low likes (0.0%)" because YouTube reports `likeCount: "0"` for them. They're now correctly labelled "Likes hidden".
+- Browsing a channel's own page (`/@name/videos` etc.) no longer blurs its fresh uploads for low views. You opened that channel yourself, so only the AI rule applies there.
 - The badge version comes from the manifest, and its counters reset on navigation.
 
 **New**

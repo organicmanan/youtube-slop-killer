@@ -46,6 +46,8 @@ Videos with **100K+ views** are always shown (unless they're AI). Popular is pop
 
 **Channels you subscribe to** are never filtered unless they're AI. A fresh upload from a creator you follow won't get blurred for having 40 views yet. (Toggle in the popup.)
 
+**On a channel's own page** (`youtube.com/@name/videos`), only the AI rule applies. You went there on purpose, so its brand-new uploads aren't blurred for having few views yet.
+
 **Live streams and premieres** aren't judged on views or likes, since those numbers mean nothing until the video has aired. Only the AI rule applies to them.
 
 **Trusted channels:** channels with **500K+ subscribers** (big shows like MasterChef) skip the like, comment and content-farm rules. They're only filtered if they're AI. You can change the threshold in the popup.

@@ -112,6 +112,21 @@ test('manifest loads core.js before content.js', () => {
   assert.ok(js.indexOf('defaults.js') < js.indexOf('core.js') && js.indexOf('core.js') < js.indexOf('content.js'));
 });
 
+test('hidden likes: microformat likeCount "0" is unknown, not zero', () => {
+  const hidden = WATCH.replace('"accessibilityText":"like this video along with 1,200 other people"', '"likeCount":"0"');
+  assert.ok(Number.isNaN(parseVideo(hidden).likes));
+  assert.equal(verdict(parseVideo(hidden), S), 'Likes hidden');
+  assert.equal(parseVideo(WATCH.replace('"accessibilityText":"like this video along with 1,200 other people"', '"likeCount":"19529313"')).likes, 19529313);
+});
+
+test('own channel page: only the AI rule applies', () => {
+  const ctx = { channelPage: true };
+  assert.equal(verdict({ ...base, views: 40 }, S, ctx), null);
+  assert.equal(verdict({ ...base, views: 40, ai: true }, S, ctx), 'AI-generated');
+  assert.equal(verdict({ ...base, views: 40 }, S, {}), 'Too few views (40)', 'elsewhere it is judged');
+  assert.equal(needsChannel(base, null, S, ctx), false);
+});
+
 test('verdicts survive the storage round trip (NaN becomes null)', () => {
   const roundTrip = d => JSON.parse(JSON.stringify(d));
   const cases = [
