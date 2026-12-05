@@ -12,7 +12,7 @@ const S = { ...DEFAULTS };
 // Trimmed from real YouTube watch / channel pages (December 2026).
 const WATCH = '<title>Some video - YouTube</title>' +
   '"videoDetails":{"videoId":"abcdefghijk","channelId":"UCuAXFkgsw1L7xaCfnd5JJOw","shortDescription":"hello \\"world\\"","isLiveContent":false,"viewCount":"40000"}' +
-  '"subscribeButton":{"subscribeButtonRenderer":{"buttonText":{"runs":[{"text":"SUBSCRIBE"}]},"subscribed":false,"enabled":true}}' +
+  '"subscribeButton":{"subscribeButtonRenderer":{"buttonText":{"runs":[{"text":"SUBSCRIBE"}]},"subscribed":false,"enabled":true,"type":"FREE","channelId":"UCuAXFkgsw1L7xaCfnd5JJOw"}}' +
   '"accessibilityText":"like this video along with 1,200 other people"' +
   '"contextualInfo":{"runs":[{"text":"85"}]}' +
   '"subscriberCountText":{"accessibility":{"accessibilityData":{"label":"12.3K subscribers"}},"simpleText":"12.3K subscribers"}';
@@ -48,6 +48,11 @@ test('parseVideo flags non-watch pages, live videos, subscriptions and AI labels
   assert.equal(parseVideo('<html>consent</html>').ok, false);
   assert.equal(parseVideo(WATCH.replace('"isLiveContent":false', '"isUpcoming":true')).live, true);
   assert.equal(parseVideo(WATCH.replace('"subscribed":false', '"subscribed":true')).subscribed, true);
+  // A subscribed button for some *other* channel doesn't count.
+  assert.equal(parseVideo(WATCH + '"subscribed":true,"enabled":true,"type":"FREE","channelId":"UCzzzzzzzzzzzzzzzzzzzzzz"').subscribed, false);
+  // Live now is in microformat.liveBroadcastDetails, outside videoDetails.
+  assert.equal(parseVideo(WATCH + '"liveBroadcastDetails":{"isLiveNow":true,"startTimestamp":"x"}').live, true);
+  assert.equal(parseVideo(WATCH + '"liveBroadcastDetails":{"isLiveNow":false,"startTimestamp":"x"}').live, false);
   assert.equal(parseVideo(WATCH + 'Altered or synthetic content').ai, true);
   assert.equal(parseVideo(WATCH.replace('Some video', 'My AI Generated Story')).ai, true);
   assert.equal(parseVideo(WATCH.replace('hello', 'Made with AI #aiart')).ai, true);
@@ -105,4 +110,18 @@ test('manifest loads core.js before content.js', () => {
   const m = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
   const js = m.content_scripts[0].js;
   assert.ok(js.indexOf('defaults.js') < js.indexOf('core.js') && js.indexOf('core.js') < js.indexOf('content.js'));
+});
+
+test('verdicts survive the storage round trip (NaN becomes null)', () => {
+  const roundTrip = d => JSON.parse(JSON.stringify(d));
+  const cases = [
+    { ...base, likes: NaN }, { ...base, comments: NaN }, { ...base, subs: NaN },
+    { ...base, views: NaN }, { ...base, subs: NaN, channel: { recent: 0, videos: NaN } },
+    parseVideo('<title>x</title>"viewCount":"500"')
+  ];
+  for (const d of cases) {
+    const r = roundTrip(d);
+    assert.equal(verdict(r, S), verdict(d, S), JSON.stringify(r));
+    assert.equal(needsChannel(r, verdict(r, S), S), needsChannel(d, verdict(d, S), S), JSON.stringify(r));
+  }
 });

@@ -16,11 +16,23 @@
     return Math.round(parseFloat(m[1]) * mult);
   }
   const grab = (html, re) => (html.match(re) || [])[1];
+  // "Known number". Unknown counts are NaN, but chrome.storage (like JSON)
+  // turns NaN into null, and null < 5 is true. Never compare without this.
+  const known = x => typeof x === 'number' && Number.isFinite(x);
   const SUBS = /"([\d.,]+\s*(?:[KMB]|thousand|million|billion)?)\s*subscribers/i;
 
   // Watch page HTML -> video facts. ok=false means the page didn't look like a
   // real watch page (consent wall, error, layout change): treat as unknown.
+  // The owner's subscribe button: "subscribed":true,...,"channelId":"<owner>".
+  function subscribedTo(html, owner) {
+    if (!owner) return false;
+    for (const m of html.matchAll(/"subscribed":(true|false)[^{}]{0,200}?"channelId":"(UC[\w-]{22})"/g))
+      if (m[2] === owner) return m[1] === 'true';
+    return false;
+  }
+
   function parseVideo(html) {
+    const channelId = grab(html, /"channelId":"(UC[\w-]{22})"/);
     const title = grab(html, /<title>([^<]*)<\/title>/) || '';
     const desc = grab(html, /"shortDescription":"((?:[^"\\]|\\.)*)"/) || '';
     const viewsRaw = grab(html, /"viewCount":"(\d+)"/);
@@ -31,13 +43,12 @@
     return {
       ok: viewsRaw != null,
       ai: /altered or synthetic content/i.test(html) || AI_TITLE.test(title) || AI_DESC.test(desc),
-      live: /"isUpcoming":true|"isLive":true|"isLiveNow":true/.test(details),
+      live: /"isUpcoming":true|"isLive":true/.test(details) || /"liveBroadcastDetails":\{"isLiveNow":true/.test(html),
       views: num(viewsRaw),
       likes: num(grab(html, /like this video along with ([\d,]+) other/) || grab(html, /"likeCount":"?(\d+)/) || grab(html, /"likeCountIfIndifferentNumber":"(\d+)"/) || grab(html, /"label":"([\d,]+) likes"/)),
       comments: num(grab(html, /"commentCount":\{"simpleText":"([^"]+)"/) || grab(html, /"contextualInfo":\{"runs":\[\{"text":"([^"]+)"/) || grab(html, /"commentCount":"?(\d+)/)),
-      channelId: grab(html, /"channelId":"(UC[\w-]{22})"/),
-      // First subscribe button on the page is the video owner's.
-      subscribed: grab(html, /"subscribed":(true|false)/) === 'true',
+      channelId,
+      subscribed: subscribedTo(html, channelId),
       subs: num(grab(html, /"subscriberCountText":\{"accessibility":\{"accessibilityData":\{"label":"([^"]+)"/) || grab(html, /"subscriberCountText":\{[^}]*"simpleText":"([^"]+)"/))
     };
   }
@@ -60,21 +71,21 @@
     if (d.live) return null;
     // Channels you subscribe to are yours: only the AI rule applies.
     if (S.trustSubscribed && d.subscribed) return null;
-    if (S.minViews > 0 && !isNaN(d.views) && d.views < S.minViews) return `Too few views (${d.views})`;
+    if (S.minViews > 0 && known(d.views) && d.views < S.minViews) return `Too few views (${d.views})`;
     // Trusted = big established channels: they skip the like, comment and
     // content-farm rules. AI and minimum views still apply.
-    const bigChannel = S.farmExemptSubs > 0 && !isNaN(d.subs) && d.subs >= S.farmExemptSubs;
-    const small = !bigChannel && !isNaN(d.views) && d.views > 0 && d.views < S.viewThreshold;
+    const bigChannel = S.farmExemptSubs > 0 && known(d.subs) && d.subs >= S.farmExemptSubs;
+    const small = !bigChannel && known(d.views) && d.views > 0 && d.views < S.viewThreshold;
     if (S.likeRule && small) {
-      if (isNaN(d.likes)) return 'Likes hidden';
+      if (!known(d.likes)) return 'Likes hidden';
       if (d.likes < d.views * S.likePercent / 100) return `Low likes (${(d.likes / d.views * 100).toFixed(1)}%)`;
     }
-    if (S.commentRule && small && !isNaN(d.comments) && d.comments < d.views * S.commentPercent / 100)
+    if (S.commentRule && small && known(d.comments) && d.comments < d.views * S.commentPercent / 100)
       return `Few comments (${d.comments})`;
     // Content-farm rule only for small videos: 100K+ views are always shown unless AI.
     if (S.farmRule && d.channel && small) {
       if (S.maxUploadsPerDay > 0 && d.channel.recent >= S.maxUploadsPerDay) return `Content farm (${d.channel.recent} uploads in 24h)`;
-      if (S.farmMaxSubs > 0 && !isNaN(d.subs) && d.subs < S.farmMaxSubs && d.channel.videos > S.farmMinVideos)
+      if (S.farmMaxSubs > 0 && known(d.subs) && d.subs < S.farmMaxSubs && known(d.channel.videos) && d.channel.videos > S.farmMinVideos)
         return `Content farm (${d.channel.videos} videos, small channel)`;
     }
     return null;
@@ -83,16 +94,16 @@
   // Whether fetching the channel page could still change the verdict.
   function needsChannel(d, reason, S) {
     if (!d || !d.channelId || d.channel || d.live || (S.trustSubscribed && d.subscribed)) return false;
-    const big = S.farmExemptSubs > 0 && !isNaN(d.subs) && d.subs >= S.farmExemptSubs;
-    const small = !big && !isNaN(d.views) && d.views > 0 && d.views < S.viewThreshold;
+    const big = S.farmExemptSubs > 0 && known(d.subs) && d.subs >= S.farmExemptSubs;
+    const small = !big && known(d.views) && d.views > 0 && d.views < S.viewThreshold;
     //  - passed so far but could still be a content farm, or
     //  - caught, but the video page had no subscriber count (collab videos),
     //    so it might actually be a trusted channel.
     return (!reason && S.farmRule && small) ||
-      (!!reason && reason !== 'AI-generated' && isNaN(d.subs) && S.farmExemptSubs > 0);
+      (!!reason && reason !== 'AI-generated' && !known(d.subs) && S.farmExemptSubs > 0);
   }
 
-  const api = { num, parseVideo, parseChannel, verdict, needsChannel, AI_TITLE, AI_DESC };
+  const api = { num, known, parseVideo, parseChannel, verdict, needsChannel, AI_TITLE, AI_DESC };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SlopCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

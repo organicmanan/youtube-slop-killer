@@ -163,7 +163,7 @@ CI runs the same suite on every push. When YouTube changes its page format, add 
 | Badge shows an old version number | Same: the browser is still on old code. Reload, then open a new tab. |
 | A good video got blurred | Click **Show**, then loosen that rule in the popup. The label tells you which rule caught it. |
 | Too much still gets through | Raise **Minimum views** or the like %. |
-| Changed a setting but a video's verdict looks stale | Verdicts re-run instantly from cache. Counts refresh after 6 h, or reload the extension to clear the cache. |
+| Changed a setting but a video's verdict looks stale | Verdicts re-run instantly from cache. Counts refresh after 6 h; **Reset to defaults** in the popup also clears the cache. |
 
 ## License
 

@@ -17,5 +17,6 @@ function save() {
   });
 }
 keys.forEach(k => document.getElementById(k).addEventListener('change', save));
-document.getElementById('reset').addEventListener('click', () => chrome.storage.sync.set(SLOP_DEFAULTS, load));
+// Reset also clears the cached video/channel results.
+document.getElementById('reset').addEventListener('click', () => chrome.storage.local.clear(() => chrome.storage.sync.set(SLOP_DEFAULTS, load)));
 load();

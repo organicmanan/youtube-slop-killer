@@ -1,4 +1,4 @@
-const { parseVideo, parseChannel, verdict, needsChannel } = SlopCore;
+const { parseVideo, parseChannel, verdict, needsChannel, known } = SlopCore;
 let S = { ...SLOP_DEFAULTS };
 const store = (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) || null;
 const local = (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) || null;
@@ -25,6 +25,7 @@ async function getHtml(url) {
 const CACHE_V = 'sk4';                         // bump when parsed fields change
 const TTL = { v: 6 * 3600e3, c: 12 * 3600e3 }; // video 6h, channel 12h
 const mem = new Map();                         // key -> Promise<data|null>
+const fails = new Map();                       // key -> failed attempts this tab
 let pendingWrites = {}, writeT;
 function persist(key, d) {
   if (!local) return;
@@ -48,7 +49,11 @@ function cached(kind, id, url, parse) {
       if (!d.ok) throw new Error('unrecognised page');
       persist(key, d);
       return d;
-    })).then(d => { if (!d) setTimeout(() => mem.delete(key), 60000); return d; }); // retry failures after 1 min
+    })).then(d => {
+      // Retry a failure after 1 min, at most 3 tries per tab; then leave it unjudged.
+      if (!d) { const n = (fails.get(key) || 0) + 1; fails.set(key, n); if (n < 3) setTimeout(() => mem.delete(key), 60000); }
+      return d;
+    });
     mem.set(key, p);
   }
   return mem.get(key);
@@ -205,14 +210,14 @@ function evaluate(card, id) {
   card.dataset.slopEval = id;
   getVideo(id).then(d => {
     if (card.dataset.slopId !== id) return;
-    if (!d) { delete card.dataset.slopEval; return; } // fetch failed: retried on a later scan
+    if (!d) { setTimeout(() => { if (card.dataset.slopEval === id) delete card.dataset.slopEval; }, 61000); return; } // failed: re-observed after the retry delay
     const reason = verdict(d, S);
     apply(card, reason);
     // The channel page is another ~1.4 MB: fetch it only when it can change the result.
     if (!needsChannel(d, reason, S)) return;
     getChannel(d.channelId).then(ch => {
       d.channel = ch;
-      if (ch && isNaN(d.subs)) d.subs = ch.subs;
+      if (ch && !known(d.subs)) d.subs = ch.subs;
       if (card.dataset.slopId === id) apply(card, verdict(d, S));
     });
   });
