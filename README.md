@@ -67,7 +67,7 @@ Prefer not to see slop at all? Set the mode to **Replace automatically** in the 
 A small badge in the bottom-left corner shows it's working:
 
 ```
-Slop Killer 3.3: 34 checked · 27 filtered   [ Replace all (27) ]
+Slop Killer 3.4: 34 checked · 27 filtered   [ Replace all (27) ]
 ```
 
 ## Install (2 minutes)

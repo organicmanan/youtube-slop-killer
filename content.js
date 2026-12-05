@@ -42,7 +42,9 @@ async function fetchChannel(cid) {
   const times = [...html.matchAll(/"(?:accessibilityLabel|simpleText)":"(\d+ (?:second|minute|hour|day|week|month|year)s? ago)"/g)].map(m => m[1]);
   const recent = times.filter(t => /(second|minute|hour)s? ago/i.test(t)).length;
   const videos = num(grab(html, /"([\d,.]+[KM]?) videos"/));
-  return { recent, videos };
+  // Subscriber count from the channel header (video pages omit it on collab videos).
+  const subs = num(grab(html, /"([\d.,]+\s*(?:[KMB]|thousand|million|billion)?)\s*subscribers"/i));
+  return { recent, videos, subs };
 }
 
 // Video page only; channel data is fetched later, and only if needed.
@@ -68,7 +70,8 @@ function verdict(d) {
   }
   if (S.commentRule && small && !isNaN(d.comments) && d.comments < d.views * S.commentPercent / 100)
     return `Few comments (${d.comments})`;
-  if (S.farmRule && d.channel && !bigChannel) {
+  // Content-farm rule only for small videos: 100K+ views are always shown unless AI.
+  if (S.farmRule && d.channel && small) {
     if (d.channel.recent >= S.maxUploadsPerDay) return `Content farm (${d.channel.recent} uploads in 24h)`;
     if (!isNaN(d.subs) && d.subs < S.farmMaxSubs && d.channel.videos > S.farmMinVideos)
       return `Content farm (${d.channel.videos} videos, small channel)`;
@@ -106,7 +109,7 @@ function clearCard(card) {
 }
 
 // Small status badge so it's obvious the filter is running.
-const SLOP_VERSION = '3.3';
+const SLOP_VERSION = '3.4';
 const checked = new Set(), filtered = new Set();
 let badge;
 function updateBadge() {
@@ -210,11 +213,19 @@ function evaluate(card, id) {
     if (card.dataset.slopId !== id) return;
     const reason = verdict(d);
     apply(card, reason);
-    // Only check the channel (slow) if the video passed everything else.
-    const big = S.farmExemptSubs > 0 && !isNaN(d?.subs) && d.subs >= S.farmExemptSubs;
-    if (!reason && d && d.channelId && S.farmRule && !d.channel && !big) {
+    if (!d || !d.channelId || d.channel) return;
+    const big = S.farmExemptSubs > 0 && !isNaN(d.subs) && d.subs >= S.farmExemptSubs;
+    const small = !big && !isNaN(d.views) && d.views < S.viewThreshold;
+    // Fetch the channel page (slow) only when it can change the result:
+    //  - the video passed so far but could still be a content farm, or
+    //  - it was caught but the video page had no subscriber count (collab videos),
+    //    so it might actually be a trusted channel.
+    const needFarmCheck = !reason && S.farmRule && small;
+    const needSubs = reason && reason !== 'AI-generated' && isNaN(d.subs) && S.farmExemptSubs > 0;
+    if (needFarmCheck || needSubs) {
       getChannel(d.channelId).then(ch => {
         d.channel = ch;
+        if (ch && isNaN(d.subs)) d.subs = ch.subs;
         if (card.dataset.slopId === id) apply(card, verdict(d));
       });
     }
